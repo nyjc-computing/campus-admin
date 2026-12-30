@@ -24,7 +24,7 @@
             so it is a fast redirect back to this page.
         </p>
         <a class="btn btn-primary"
-           href="{{ url_for('admin_enable', next=request.path) }}">
+           href="{{ url_for('admin_enable', next=request.script_root + request.path) }}">
             Enable {{ vocabulary.label }} access
         </a>
         {% endif %}

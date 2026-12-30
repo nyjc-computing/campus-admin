@@ -18,7 +18,7 @@ from unittest import mock
 import flask
 
 from apps.admin.audit import client as audit_client
-from tests.support import StubJsonClient, make_admin_app
+from tests.support import StubJsonClient, grant, make_admin_app
 
 
 def follow(client, path, max_hops=8):
@@ -266,6 +266,87 @@ class LegacyRedirectsTest(unittest.TestCase):
         )
         for path in ("/auth/dashboard", "/api/circles"):
             self.assertEqual(self.client.get(path).status_code, 200, path)
+
+
+class GatewayLoginNextTest(unittest.TestCase):
+    """Sign-in next= keeps the /admin namespace behind the gateway
+    (#117).
+
+    PrefixFix strips the namespace into SCRIPT_NAME, so a raw
+    request.path stored as next= is the stripped path; finalize_login
+    replays it as a raw redirect and the browser lands on the shared
+    gateway host without /admin — /auth/... there belongs to the
+    campus.auth service (the live #117 probe). The stored target must
+    be script_root + path (fc#57's spelling; the fc 0.2.11 pin fixes
+    the login manager's own decorators, the app gates and the step-up
+    link below fix admin's own).
+    """
+
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, {"AUDIT_ADMINS": "staff@nyjc.edu.sg"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_admin_gate_namespaces_the_signin_next(self):
+        # The live probe from #117: anonymous /admin/auth/clients 302'd
+        # to /admin/login?next=/auth/clients (one namespace short).
+        app, client, campus, cleanup = make_admin_app(user_id=None)
+        self.addCleanup(cleanup)
+        response = client.get(
+            "/admin/auth/clients", headers={"X-Forwarded-Prefix": "/admin"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            response.headers["Location"].endswith(
+                "/admin/login?next=/admin/auth/clients"
+            ),
+            response.headers["Location"],
+        )
+
+    def test_resources_gate_namespaces_the_signin_next(self):
+        app, client, campus, cleanup = make_admin_app(user_id=None)
+        self.addCleanup(cleanup)
+        response = client.get(
+            "/admin/api/circles", headers={"X-Forwarded-Prefix": "/admin"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            response.headers["Location"].endswith(
+                "/admin/login?next=/admin/api/circles"
+            ),
+            response.headers["Location"],
+        )
+
+    def test_audit_gate_namespaces_the_signin_next(self):
+        app, client, campus, cleanup = make_admin_app(user_id=None)
+        self.addCleanup(cleanup)
+        response = client.get(
+            "/admin/audit/traces", headers={"X-Forwarded-Prefix": "/admin"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            response.headers["Location"].endswith(
+                "/admin/login?next=/admin/audit/traces"
+            ),
+            response.headers["Location"],
+        )
+
+    def test_stepup_enable_link_namespaces_the_next(self):
+        # The access page's Enable button rides the same session
+        # replay: with the stripped path the enable route's /admin
+        # guard silently rerouted post-step-up users to the dashboard
+        # (#117).
+        app, client, campus, cleanup = make_admin_app(
+            members=(),
+            grants=[grant("users", "read")],
+            scopes=("campus.profile",),
+        )
+        self.addCleanup(cleanup)
+        response = client.get(
+            "/admin/auth/users", headers={"X-Forwarded-Prefix": "/admin"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("next=/admin/auth/users", response.get_data(as_text=True))
 
 
 if __name__ == "__main__":
