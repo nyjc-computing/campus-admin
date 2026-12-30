@@ -745,8 +745,15 @@ def admin_denial(campus, operator_circle: str) -> flask.Response | None:
     authority gets 403. None admits the request.
     """
     if not getattr(flask.g, "user", None):
+        # The login_next replay is a raw redirect after finalize_login,
+        # so the stored path must be routable on the serving host:
+        # behind the gateway that means the /admin namespace (a bare
+        # /auth/... there belongs to the campus.auth service). (#117)
         return flask.redirect(
-            flask.url_for("auth.login", next=flask.request.path)
+            flask.url_for(
+                "auth.login",
+                next=flask.request.script_root + flask.request.path,
+            )
         )
     access = admin_access(campus, operator_circle)
     if access["unavailable"]:
@@ -1012,8 +1019,12 @@ def family_denial(
     None admits the request.
     """
     if not getattr(flask.g, "user", None):
+        # Namespace-preserving sign-in next= (see admin_denial; #117).
         return flask.redirect(
-            flask.url_for("auth.login", next=flask.request.path)
+            flask.url_for(
+                "auth.login",
+                next=flask.request.script_root + flask.request.path,
+            )
         )
     user_id = _signed_in_user_id()
     access = api_access(
